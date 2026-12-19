@@ -3,6 +3,7 @@ package handler
 import (
     "context"
     "net/http"
+    "sync"
     "time"
 
     "github.com/silaselisha/pokea/pkg/internal/config"
@@ -16,14 +17,27 @@ type Pokea interface {
 	BusinessExpressCheckout(paymentRef, callbackURL, partnerName, receiver string, amount float64) (*PokeaResParams, error)
 }
 
+// Config is the client's configuration, for use with WithConfig. Fields are named after their
+// environment variables: PokeaConsumerKey is POKEA_CONSUMER_KEY, and so on.
+type Config = config.Configs
+
 type PokeaClient struct {
 	configs     *config.Configs
+	// AccessToken is the current OAuth token. The client renews it before it expires; read it
+	// for inspection only.
 	AccessToken string
     httpClient  *http.Client
     logger      Logger
+
+    mu        sync.Mutex // guards AccessToken and expiresAt
+    expiresAt time.Time
 }
 
 type PokeaResParams struct {
+	// MerchantRequestID and CheckoutRequestID identify an STK push. Keep CheckoutRequestID to
+	// match the callback and to query the result.
+	MerchantRequestID        string
+	CheckoutRequestID        string
 	ConversationID           string
 	OriginatorConversationID string
 	ResponseCode             string
@@ -127,6 +141,7 @@ func NewClient(opts ...Option) (*PokeaClient, error) {
         AccessToken: auth.AccessToken,
         httpClient:  httpClient,
         logger:      o.logger,
+        expiresAt:   expiry(time.Now(), auth.ExpiresIn),
     }, nil
 }
 

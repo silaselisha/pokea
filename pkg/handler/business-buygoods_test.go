@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/silaselisha/pokea/pkg/internal/config"
 	"github.com/stretchr/testify/require"
@@ -66,7 +67,8 @@ func TestBusinessBuyGoodsIdentifierTypes(t *testing.T) {
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"ResponseCode":"0"}`)), Header: make(http.Header), Request: r}, nil
 	})}
-	cl := &PokeaClient{configs: &config.Configs{MpesaEnvironment: "sandbox", PokeaInitiatorPassword: "secret"}, httpClient: hc}
+	cl := &PokeaClient{configs: &config.Configs{MpesaEnvironment: "sandbox", PokeaInitiatorPassword: "secret"}, httpClient: hc,
+		AccessToken: "tok", expiresAt: time.Now().Add(time.Hour)}
 
 	_, err := cl.BusinessBuyGoods(1, "apiuser", "000000", "BusinessBuyGoods", "remarks", "https://example.com/r", "https://example.com/t", "2", "4", "ref")
 	require.NoError(t, err)

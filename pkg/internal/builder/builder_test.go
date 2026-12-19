@@ -2,6 +2,7 @@ package builder
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -29,6 +30,46 @@ func TestPhoneNumberFormat(t *testing.T) {
 			},
 		},
 		{
+			name:        "international form",
+			phoneNumber: "+254 721 024 268",
+			check: func(t *testing.T, phoneNumber string, err error) {
+				require.NoError(t, err)
+				require.Equal(t, "254721024268", phoneNumber)
+			},
+		},
+		{
+			name:        "254 form",
+			phoneNumber: "254121024268",
+			check: func(t *testing.T, phoneNumber string, err error) {
+				require.NoError(t, err)
+				require.Equal(t, "254121024268", phoneNumber)
+			},
+		},
+		{
+			name:        "without the leading zero",
+			phoneNumber: "721-024-268",
+			check: func(t *testing.T, phoneNumber string, err error) {
+				require.NoError(t, err)
+				require.Equal(t, "254721024268", phoneNumber)
+			},
+		},
+		{
+			name:        "landline",
+			phoneNumber: "0201234567",
+			check: func(t *testing.T, phoneNumber string, err error) {
+				require.Error(t, err)
+				require.Empty(t, phoneNumber)
+			},
+		},
+		{
+			name:        "another country",
+			phoneNumber: "+447700900123",
+			check: func(t *testing.T, phoneNumber string, err error) {
+				require.Error(t, err)
+				require.Empty(t, phoneNumber)
+			},
+		},
+		{
 			name:        "invalid phone number",
 			phoneNumber: "072102426",
 			check: func(t *testing.T, phoneNumber string, err error) {
@@ -50,6 +91,11 @@ func TestGenTimestamp(t *testing.T) {
 	timestamp := GenTimestamp()
 	require.NotNil(t, timestamp)
 	require.Equal(t, 14, len(timestamp))
+
+	// East Africa Time, whatever the machine's own zone.
+	at, err := time.ParseInLocation("20060102150405", timestamp, EAT)
+	require.NoError(t, err)
+	require.WithinDuration(t, time.Now(), at, 2*time.Second)
 }
 
 func TestBaseURL(t *testing.T) {

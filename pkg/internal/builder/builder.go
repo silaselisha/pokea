@@ -2,10 +2,13 @@ package builder
 
 import (
 	"errors"
-	"fmt"
 	"regexp"
+	"strings"
 	"time"
 )
+
+// EAT is East Africa Time (UTC+3, no daylight saving), the zone M-Pesa timestamps use.
+var EAT = time.FixedZone("EAT", 3*60*60)
 
 func BaseUrlBuilder(environment string) string {
 	// build the base URL based on the code running environment
@@ -23,19 +26,27 @@ func BaseUrlBuilder(environment string) string {
 	return baseURL
 }
 
-func PhoneNumberFormatter(phoneNumber string) (string, error) {
-	// format the phoneNumber to 2547XXXXXXXX
-	re := regexp.MustCompile(`^(07|01)\d{8}$`)
-	if !re.MatchString(phoneNumber) {
-		err := errors.New("invalid phone number")
-		return "", err
-	}
+var kenyanMobile = regexp.MustCompile(`^254[71]\d{8}$`)
 
-	return fmt.Sprintf("%s%s", "254", phoneNumber[1:]), nil
+// PhoneNumberFormatter returns a Kenyan mobile number as 2547XXXXXXXX or 2541XXXXXXXX. It accepts
+// 07…, 01…, 7…, 1…, 2547…, 2541… and +254… forms, with spaces or dashes.
+func PhoneNumberFormatter(phoneNumber string) (string, error) {
+	s := strings.NewReplacer(" ", "", "-", "").Replace(strings.TrimSpace(phoneNumber))
+	s = strings.TrimPrefix(s, "+")
+	switch {
+	case len(s) == 10 && (strings.HasPrefix(s, "07") || strings.HasPrefix(s, "01")):
+		s = "254" + s[1:]
+	case len(s) == 9 && (s[0] == '7' || s[0] == '1'):
+		s = "254" + s
+	}
+	if !kenyanMobile.MatchString(s) {
+		return "", errors.New("invalid phone number")
+	}
+	return s, nil
 }
 
+// GenTimestamp returns the current time in East Africa Time as YYYYMMDDHHmmss, whatever the
+// server's own time zone.
 func GenTimestamp() string {
-	// YYYYMMDDHHmmss
-	timestamp := time.Now()
-	return fmt.Sprintf("%d%02d%02d%02d%02d%02d", timestamp.Year(), timestamp.Month(), timestamp.Day(), timestamp.Hour(), timestamp.Minute(), timestamp.Second())
+	return time.Now().In(EAT).Format("20060102150405")
 }
