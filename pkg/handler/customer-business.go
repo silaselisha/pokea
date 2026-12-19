@@ -3,7 +3,6 @@ package handler
 import (
     "context"
     "fmt"
-    "net/http"
 
     "github.com/silaselisha/pokea/pkg/internal/builder"
 )
@@ -45,5 +44,5 @@ func (cl *PokeaClient) CustomerToBusinessCtx(ctx context.Context, confirmationUR
 		ValidationURL:   validationURL,
 	}
 
-    return handlerHelperCtx(cl, ctx, payload, URL, http.MethodPost, cl.AccessToken)
+    return send(cl, ctx, payload, URL)
 }

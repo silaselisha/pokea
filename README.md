@@ -30,13 +30,16 @@ Pokea handles OAuth token acquisition, STK push password generation, security cr
 
 | API | Method | Endpoint |
 | --- | --- | --- |
-| M-Pesa Express (STK push) | `NIPush` | `mpesa/stkpush/v1/processrequest` |
+| M-Pesa Express (STK push) | `STKPushCtx`, `NIPush` | `mpesa/stkpush/v1/processrequest` |
+| M-Pesa Express query | `STKQueryCtx` | `mpesa/stkpushquery/v1/query` |
 | Business to Customer (B2C) | `BusinessToConsumer` | `mpesa/b2c/v1/paymentrequest` |
 | Customer to Business (C2B) URL registration | `CustomerToBusiness` | `mpesa/c2b/v1/registerurl` |
 | Business to Business (B2B) Buy Goods | `BusinessBuyGoods` | `mpesa/b2b/v1/paymentrequest` |
 | Business Express Checkout (USSD push) | `BusinessExpressCheckout` | `v1/ussdpush/get-msisdn` |
 
 - Every method has a `…Ctx` variant that accepts a `context.Context` for cancellation and deadlines.
+- The access token is cached and renewed a minute before it expires, so a long-running server keeps working. A token M-Pesa rejects is replaced and the request is sent once more.
+- `ParseSTKCallback` decodes the result M-Pesa posts to your callback URL.
 - Configuration comes from environment variables or an optional `.env` file.
 - Failures are returned as typed Go errors (`*handler.APIError`).
 - Sandbox and production certificates are embedded for generating security credentials.
@@ -95,7 +98,8 @@ Settings are read from the OS environment. When a directory is passed with `With
 | `POKEA_CONSUMER_SECRET` | All | App consumer secret |
 | `POKEA_BUSINESS_SHORT_CODE` | STK push, C2B, B2B | Paybill or till number |
 | `POKEA_PASS_KEY` | STK push | Lipa na M-Pesa Online passkey |
-| `POKEA_TRANSACTION_TYPE` | STK push | Defaults to `CustomerPayBillOnline` |
+| `POKEA_TRANSACTION_TYPE` | STK push | `CustomerPayBillOnline` (default) or `CustomerBuyGoodsOnline` |
+| `POKEA_PARTY_B` | STK push | Optional. The number that receives the money when it differs from the short code, such as a till number |
 | `POKEA_CALL_BACK_URL` | STK push | URL that receives the STK push result |
 | `POKEA_ACCOUNT_REF` | STK push | Account reference shown to the customer |
 | `POKEA_INITIATOR_NAME` | B2C | API operator username |
@@ -121,6 +125,7 @@ POKEA_ACCOUNT_REF=CompanyXLTD
 | --- | --- |
 | `WithEnvFile(dir)` | Read a `.env` file from `dir` in addition to the OS environment |
 | `WithHTTPClient(hc)` | Use a custom `*http.Client` for all requests. The default has a 15 second timeout |
+| `WithConfig(cfg)` | Use a `handler.Config` instead of reading the environment |
 
 ```go
 client, err := handler.NewClient(
@@ -131,14 +136,60 @@ client, err := handler.NewClient(
 
 ## Usage
 
-Phone numbers must be in the local format `07XXXXXXXX` or `01XXXXXXXX`. They are converted to `2547XXXXXXXX` / `2541XXXXXXXX` before being sent.
+Phone numbers can be given as `07XXXXXXXX`, `01XXXXXXXX`, `2547XXXXXXXX`, `2541XXXXXXXX` or `+254…`, with or without spaces. They are sent as `2547XXXXXXXX` / `2541XXXXXXXX`.
 
 ### M-Pesa Express (STK push)
 
-Prompts the customer to authorize a payment on their phone.
+Prompts the customer to authorize a payment on their phone. Set the account reference, callback URL, transaction type and receiving number per payment with `STKPushCtx`; fields left empty fall back to the configuration.
 
 ```go
-res, err := client.NIPush("Order #1024", "0712345678", 100)
+res, err := client.STKPushCtx(ctx, handler.STKPushRequest{
+    PhoneNumber:      "0712345678",
+    Amount:           1500,          // whole shillings
+    AccountReference: "INV-1024",    // up to 12 characters, shown to the customer
+    Description:      "Order 1024",  // up to 13 characters
+})
+if err != nil {
+    return err
+}
+checkoutID := res.CheckoutRequestID // keep it: it identifies this payment
+```
+
+To be paid to a till (Buy Goods), set `TransactionType: handler.BuyGoodsOnline` and `PartyB` to the till number. `POKEA_BUSINESS_SHORT_CODE` stays the store number.
+
+`NIPush(description, phone, amount)` sends a prompt using the configured account reference and callback URL.
+
+### The result of an STK push
+
+A successful `STKPushCtx` means M-Pesa sent the prompt, not that the customer paid. The result arrives at your callback URL:
+
+```go
+func callback(w http.ResponseWriter, r *http.Request) {
+    body, _ := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+    cb, err := handler.ParseSTKCallback(body)
+    if err != nil {
+        http.Error(w, "bad request", http.StatusBadRequest)
+        return
+    }
+    // cb.CheckoutRequestID, cb.Paid(), cb.MpesaReceiptNumber, cb.Amount …
+    w.Write([]byte(`{"ResultCode":0,"ResultDesc":"Accepted"}`))
+}
+```
+
+M-Pesa does not sign callbacks, so anyone who learns the URL can post one. Before you treat a payment as made, confirm it with a query. Query also when a callback never arrives:
+
+```go
+q, err := client.STKQueryCtx(ctx, checkoutID)
+switch {
+case handler.IsSTKPending(err):
+    // The prompt is still on the customer's phone. Ask again in a few seconds.
+case err != nil:
+    return err
+case q.Paid():
+    // Paid.
+default:
+    // Not paid: q.ResultCode says why ("1032" cancelled, "1037" phone unreachable, "1" not enough money, "2001" wrong PIN).
+}
 ```
 
 ### Business to Customer (B2C)

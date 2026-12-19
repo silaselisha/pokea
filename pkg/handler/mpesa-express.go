@@ -2,11 +2,6 @@ package handler
 
 import (
     "context"
-    "encoding/base64"
-    "fmt"
-    "net/http"
-
-    "github.com/silaselisha/pokea/pkg/internal/builder"
 )
 
 type NICallbackParams struct {
@@ -31,35 +26,13 @@ type ExpressReqParams struct {
 	TransactionDesc   string
 }
 
+// NIPush sends an STK push with the account reference, callback URL and transaction type from
+// the configuration. Use STKPushCtx to set them per payment.
 func (cl *PokeaClient) NIPush(description string, phoneNumber string, amount float64) (*PokeaResParams, error) {
     return cl.NIPushCtx(context.Background(), description, phoneNumber, amount)
 }
 
+// NIPushCtx is NIPush with a context.
 func (cl *PokeaClient) NIPushCtx(ctx context.Context, description string, phoneNumber string, amount float64) (*PokeaResParams, error) {
-	timestamp := builder.GenTimestamp()
-	result := []byte(fmt.Sprintf("%s%s%s", cl.configs.PokeaBusinessShortCode, cl.configs.PokeaPassKey, timestamp))
-    // Per M-Pesa API docs, use standard Base64 encoding
-    password := base64.StdEncoding.EncodeToString(result)
-
-	mobileNumber, err := builder.PhoneNumberFormatter(phoneNumber)
-	if err != nil {
-		return nil, err
-	}
-
-	payload := ExpressReqParams{
-		BusinessShortCode: cl.configs.PokeaBusinessShortCode,
-		Password:          password,
-		Timestamp:         timestamp,
-		TransactionType:   cl.configs.PokeaTransactionType,
-		Amount:            amount,
-		PartyA:            mobileNumber,
-		PartyB:            cl.configs.PokeaBusinessShortCode,
-		PhoneNumber:       mobileNumber,
-		CallBackURL:       cl.configs.PokeaCallBackURL,
-		AccountReference:  cl.configs.PokeaAccountRef,
-		TransactionDesc:   description,
-	}
-
-    URL := fmt.Sprintf("%s/%s", builder.BaseUrlBuilder(cl.configs.MpesaEnvironment), "mpesa/stkpush/v1/processrequest")
-    return handlerHelperCtx(cl, ctx, payload, URL, http.MethodPost, cl.AccessToken)
+    return cl.STKPushCtx(ctx, STKPushRequest{PhoneNumber: phoneNumber, Amount: amount, Description: description})
 }
